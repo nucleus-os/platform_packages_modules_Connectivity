@@ -51,6 +51,11 @@ using bpf::isUserspace64bit;
 using bpf::queryProgram;
 using bpf::retrieveProgram;
 
+static bool isNucleusContainer() {
+    static const bool value = getenv("NUCLEUS_ANDROID_CONTAINER") != nullptr;
+    return value;
+}
+
 constexpr int PER_UID_STATS_ENTRIES_LIMIT = 500;
 // At most 90% of the stats map may be used by tagged traffic entries. This ensures
 // that 10% of the map is always available to count untagged traffic, one entry per UID.
@@ -203,7 +208,16 @@ static Result<void> initPrograms(const char* cg2_path) {
                 cg_fd, BPF_CGROUP_INET4_BIND));
         RETURN_IF_NOT_OK(attachProgramToCgroup(CGROUP_BIND6_PROG_PATH,
                 cg_fd, BPF_CGROUP_INET6_BIND));
+    }
 
+    if (isNucleusContainer()) {
+        // BPF_PROG_QUERY requires CAP_NET_ADMIN or CAP_SYS_ADMIN in the
+        // initial user namespace and cannot consume a BPF token. Every
+        // attachment above remains checked at the operation boundary.
+        return {};
+    }
+
+    if (isAtLeastKernelVersion(4, 19)) {
         // This should trivially pass, since we just attached up above,
         // but BPF_PROG_QUERY is only implemented on 4.19+ kernels.
         if (queryProgram(cg_fd, BPF_CGROUP_INET_EGRESS) <= 0) abort();
@@ -320,7 +334,7 @@ Result<void> BpfHandler::init(const char* cg2_path) {
     RETURN_IF_NOT_OK(initPrograms(cg2_path));
     RETURN_IF_NOT_OK(initMaps());
 
-    if (isAtLeast25Q2) {
+    if (isAtLeast25Q2 && !isNucleusContainer()) {
         struct rlimit limit = {
             .rlim_cur = 1u << 30,  // 1 GiB
             .rlim_max = 1u << 30,  // 1 GiB

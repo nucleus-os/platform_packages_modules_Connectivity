@@ -26,6 +26,7 @@
 #include <nativehelper/JNIHelp.h>
 #include <net/if.h>
 #include <spawn.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -57,6 +58,11 @@ static bool fatal = false;
 
 enum verify { VERIFY_DIR, VERIFY_BIN, VERIFY_PROG, VERIFY_MAP_RO, VERIFY_MAP_RW };
 
+static bool isNucleusContainer() {
+    static const bool value = getenv("NUCLEUS_ANDROID_CONTAINER") != nullptr;
+    return value;
+}
+
 static void verifyPerms(const char * const path,
                         const mode_t mode, const uid_t uid, const gid_t gid,
                         const char * const ctxt,
@@ -68,10 +74,14 @@ static void verifyPerms(const char * const path,
     if (s.st_uid != uid) ALOGF("'%s' uid is %d != %d", path, s.st_uid, uid);
     if (s.st_gid != gid) ALOGF("'%s' gid is %d != %d", path, s.st_gid, gid);
 
-    char b[255] = {};
-    int v = lgetxattr(path, "security.selinux", &b, sizeof(b));
-    if (v < 0) ALOGF("lgetxattr '%s' errno=%d", path, errno);
-    if (strncmp(ctxt, b, sizeof(b))) ALOGF("context of '%s' is '%s' != '%s'", path, b, ctxt);
+    if (!isNucleusContainer()) {
+        char b[255] = {};
+        int v = lgetxattr(path, "security.selinux", &b, sizeof(b));
+        if (v < 0) ALOGF("lgetxattr '%s' errno=%d", path, errno);
+        if (strncmp(ctxt, b, sizeof(b))) {
+            ALOGF("context of '%s' is '%s' != '%s'", path, b, ctxt);
+        }
+    }
 
     int fd = -1;
 
